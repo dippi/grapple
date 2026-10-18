@@ -25,6 +25,7 @@ const (
 	MethodToken  Method = "token"
 	MethodADC    Method = "adc"
 	MethodGcloud Method = "gcloud"
+	MethodNone   Method = "none"
 )
 
 const (
@@ -86,6 +87,8 @@ func methodLabel(m Method) string {
 		return "ADC"
 	case MethodGcloud:
 		return "gcloud CLI"
+	case MethodNone:
+		return "custom endpoint"
 	default:
 		return "token"
 	}
@@ -235,6 +238,8 @@ func UnauthenticatedError(method Method, firstPage bool, cause error) error {
 			return errors.New("authentication rejected by Cloud Logging with gcloud credentials.\nRun `gcloud auth login`; if it persists, your organization may enforce Certificate-Based Access (try `--auth=adc`).")
 		}
 		return errors.New("authentication failed for gcloud credentials.\nRun `gcloud auth login` and try again.")
+	case MethodNone:
+		return errors.New("authentication is disabled for a custom endpoint.")
 	default:
 		return errors.New("authentication failed.\nRun `gcloud auth login --update-adc` (or `gcloud auth application-default login`) and try again.")
 	}

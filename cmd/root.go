@@ -18,7 +18,10 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"google.golang.org/api/iterator"
+	"google.golang.org/api/option"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 )
@@ -70,13 +73,7 @@ Run "grapple auth status" to inspect the available credentials.
 
 		ctx := cmd.Context()
 
-		authOpts := authOptions(cmd)
-		cobra.CheckErr(auth.ValidateMode(authOpts.Mode))
-
-		res, err := auth.Resolve(ctx, authOpts)
-		cobra.CheckErr(err)
-
-		client, err := logadmin.NewClient(ctx, projectId, res.ClientOptions(projectId)...)
+		client, authMethod, err := newLoggingClient(ctx, cmd, projectId)
 		cobra.CheckErr(err)
 		defer client.Close()
 
@@ -89,7 +86,7 @@ Run "grapple auth status" to inspect the available credentials.
 			opts = append(opts, logadmin.NewestFirst())
 		}
 
-		err = fetchAndProcessLogs(ctx, client, projectId, res.Method, opts)
+		err = fetchAndProcessLogs(ctx, client, projectId, authMethod, opts)
 		cobra.CheckErr(err)
 	},
 }
@@ -111,6 +108,9 @@ func init() {
 	rootCmd.Flags().String("from", "", "start of the time window (mutually exclusive with --freshness)")
 	rootCmd.Flags().String("to", "", "end of the time window (mutually exclusive with --freshness)")
 	rootCmd.Flags().String("order", "desc", "sort order based on timestamp (valid values: \"asc\", \"desc\")")
+	// Used by the e2e suite to point the binary at a fake server.
+	rootCmd.Flags().String("endpoint", "", "gRPC endpoint override (host:port); dials plaintext without authentication")
+	cobra.CheckErr(rootCmd.Flags().MarkHidden("endpoint"))
 	rootCmd.Flags().SortFlags = false
 
 	rootCmd.PersistentFlags().String("auth", auth.ModeAuto, "authentication method (valid values: \"auto\", \"adc\", \"gcloud\")")
@@ -377,6 +377,38 @@ func completeCandidates(candidates []string, toComplete string) ([]string, cobra
 		}
 	}
 	return out, cobra.ShellCompDirectiveNoFileComp | cobra.ShellCompDirectiveKeepOrder
+}
+
+// newLoggingClient builds the Cloud Logging client. An explicit endpoint override
+// targets a local or test server over plaintext gRPC without credentials; otherwise
+// credentials are resolved from a token, ADC, or the gcloud CLI.
+func newLoggingClient(ctx context.Context, cmd *cobra.Command, projectID string) (*logadmin.Client, auth.Method, error) {
+	authOpts := authOptions(cmd)
+	if err := auth.ValidateMode(authOpts.Mode); err != nil {
+		return nil, "", err
+	}
+
+	if endpoint := flagOrEnv(cmd, "endpoint", "GRAPPLE_ENDPOINT"); endpoint != "" {
+		client, err := logadmin.NewClient(ctx, projectID,
+			option.WithEndpoint(endpoint),
+			option.WithoutAuthentication(),
+			option.WithGRPCDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())),
+		)
+		if err != nil {
+			return nil, "", err
+		}
+		return client, auth.MethodNone, nil
+	}
+
+	res, err := auth.Resolve(ctx, authOpts)
+	if err != nil {
+		return nil, "", err
+	}
+	client, err := logadmin.NewClient(ctx, projectID, res.ClientOptions(projectID)...)
+	if err != nil {
+		return nil, "", err
+	}
+	return client, res.Method, nil
 }
 
 func authOptions(cmd *cobra.Command) auth.Options {

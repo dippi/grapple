@@ -207,6 +207,9 @@ func TestUnauthenticatedError(t *testing.T) {
 	if got := UnauthenticatedError(MethodGcloud, false, nil).Error(); !strings.Contains(got, "authentication failed") {
 		t.Errorf("gcloud later-page error = %q", got)
 	}
+	if got := UnauthenticatedError(MethodNone, true, nil).Error(); !strings.Contains(got, "disabled for a custom endpoint") {
+		t.Errorf("none error = %q", got)
+	}
 }
 
 func TestPermissionDeniedError(t *testing.T) {
